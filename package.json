@@ -1,6 +1,6 @@
 {
   "name": "circular-mirror",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Simulates the reflections of a ray of light inside of a circular mirror.",
   "main": "js/main.js",
   "scripts": {
