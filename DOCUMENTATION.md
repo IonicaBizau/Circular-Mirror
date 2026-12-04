@@ -6,7 +6,6 @@ You can see below the API reference of this module.
 Rounds a number.
 
 #### Params
-
 - **Number** `num`: The input number.
 - **Number** `decimals`: How many decimals.
 
@@ -17,7 +16,6 @@ Rounds a number.
 Sets a variable interval.
 
 #### Params
-
 - **Function** `callbackFunc`: The callback function.
 - **Number** `timing`: The interval value.
 
@@ -28,7 +26,6 @@ Sets a variable interval.
 Draws a circle on the canvas.
 
 #### Params
-
 - **Number** `x`: The x value.
 - **Number** `y`: The y value.
 - **Number** `r`: The radius value.
@@ -39,7 +36,6 @@ Draws a circle on the canvas.
 Draws a line on the canvas.
 
 #### Params
-
 - **Number** `x1`: The source `x` value.
 - **Number** `y1`: The source `y` value.
 - **Number** `x2`: The target `x` value.
@@ -51,7 +47,6 @@ Draws a line on the canvas.
 Draws an arrow on the canvas.
 
 #### Params
-
 - **Object** `context`: The canvas context.
 - **Number** `fromx`: The source `x` value.
 - **Number** `fromy`: The source `y` value.
@@ -71,7 +66,6 @@ This function appends the DOM handlers.
 This is a **hack**. This roundes the angle in a format that is supported by the application.
 
 #### Params
-
 - **Number** `angle`: The angle that should be rounded.
 
 #### Return
@@ -81,7 +75,6 @@ This is a **hack**. This roundes the angle in a format that is supported by the 
 Checks if the angle is supported.
 
 #### Params
-
 - **Number** `angle`: The angle that should be checked.
 
 #### Return
@@ -91,14 +84,12 @@ Checks if the angle is supported.
 Shows an error message.
 
 #### Params
-
 - **String** `message`: The error message.
 
 ### `start(point, callback)`
 Draws the lines on the canvas.
 
 #### Params
-
 - **Point** `point`: The current point.
 - **Function** `callback`: The callback function.
 
@@ -112,7 +103,6 @@ Radius                 ---> |?    ?   ?|
 Length of segments     ---> ------------
 
 #### Params
-
 - **Object** `A:`: first point
 - **Object** `B:`: second point
 - **Object** `R:`: radius of big circle
@@ -122,7 +112,6 @@ Length of segments     ---> ------------
 The function that returns ONLY the first point.
 
 #### Params
-
 - **Object** `m`:
 - **Object** `x1`:
 - **Object** `y1`:
