@@ -1,80 +1,247 @@
-$(document).ready(function () {
+(function (root) {
+    "use strict";
 
-    // Constants
+    /*
+     * The geometry
+     * ------------
+     * The mirror is a circle of radius R centred in O(0, 0). The ray enters
+     * through P(-R, 0), the leftmost point of the circle, making the angle θ
+     * with the Ox axis.
+     *
+     * Every chord of a circle makes equal angles with the radii at both of its
+     * ends, so after each reflection the ray keeps the same angle with the
+     * normal and every chord has the same length (2R·cos θ). Seen from the
+     * centre, each chord spans the same central angle:
+     *
+     *     Δ = 180° - 2θ
+     *
+     * Therefore the n-th point where the ray hits the mirror is (polar angle):
+     *
+     *     φn = 180° ∓ n·Δ   (− for the ray going up, + for the ray going down)
+     *
+     * The ray gets back to P when n·Δ is a multiple of 360°. Writing θ as an
+     * exact decimal fraction, the smallest such n is:
+     *
+     *     n = 360 / gcd(Δ, 360)   (computed on integers, see `analyze`)
+     *
+     * All the angles are kept as integers (in 1 / 10^decimals degrees), so
+     * there is no floating point drift, no matter how many reflections.
+     */
+
+    var MAX_DECIMALS = 6;
+    var MAX_SEGMENTS = 20000;
+
     var ERROR_MESSAGES = {
-        NOT_SUPPORTED: "The angle is not supported yet."
-      , NEGATIVE_ANGLE: "The angle is negative. Put a positive one less than 90 degrees."
-      , INVALID_ANGLE: "The angle cannot be 90 degrees or greater."
+        EMPTY: "Insert an angle."
+      , NOT_A_NUMBER: "The angle must be a number (e.g. 45 or 22.5)."
+      , TOO_PRECISE: "Use at most " + MAX_DECIMALS + " decimals."
+      , NEGATIVE_ANGLE: "The angle is negative. Put a positive one, less than 90 degrees."
+      , INVALID_ANGLE: "The angle cannot be 90 degrees or greater (the ray would be tangent to the mirror)."
     };
 
-    // Globals
-    var canvas, context
-      , cWidth, cHeight
-      , lineColor = "#2980b9"
-      , r
-      , marginLeft
-      , xP, yP
-      , xO, yO
-      , variableInterval
-      , delay
-      ;
-
-    // Utils
     /**
-     * round
-     * Rounds a number.
+     * gcd
+     * Computes the greatest common divisor of two non-negative integers.
      *
-     * @name round
+     * @name gcd
      * @function
-     * @param {Number} num The input number.
-     * @param {Number} decimals How many decimals.
-     * @return {Number} The rounded number.
+     * @param {Number} a The first integer.
+     * @param {Number} b The second integer.
+     * @return {Number} The greatest common divisor.
      */
-    function round(num, decimals) {
-        return Math.round(num * Math.pow(10, decimals)) / Math.pow(10, decimals);
+    function gcd(a, b) {
+        while (b) {
+            var t = a % b;
+            a = b;
+            b = t;
+        }
+        return a;
     }
 
     /**
-     * setVariableInterval
-     * Sets a variable interval.
+     * parseAngle
+     * Parses and validates the angle typed by the user.
      *
-     * @name setVariableInterval
+     * @name parseAngle
      * @function
-     * @param {Function} callbackFunc The callback function.
-     * @param {Number} timing The interval value.
-     * @return {Object} The object containing the variable interval methods.
+     * @param {String} input The raw input (e.g. `"45"`, `"22.5"`, `"30°"`, `"12,5"`).
+     * @return {Object} `{ error: String }` or `{ value: Number, units: Number, scale: Number }`,
+     * where `value = units / scale` exactly (`units` is an integer).
      */
-    function setVariableInterval (callbackFunc, timing) {
-        var variableInterval = {
-            interval: timing,
-            callback: callbackFunc,
-            stopped: false,
-            runLoop: function() {
-                if (variableInterval.stopped) return;
+    function parseAngle(input) {
+        var str = String(input === undefined || input === null ? "" : input)
+            .trim()
+            .replace(/\s*(°|deg)$/i, "")
+            .replace(",", ".");
 
-                var result = variableInterval.callback.call(variableInterval);
-                if (typeof result == 'number') {
-                    if (result === 0) return;
-                    variableInterval.interval = result;
-                }
+        if (!str) {
+            return { error: ERROR_MESSAGES.EMPTY };
+        }
 
-                variableInterval.loop();
-            },
-            stop: function() {
-                this.stopped = true;
-                window.clearTimeout(this.timeout);
-            },
-            start: function() {
-                this.stopped = false;
-                return this.loop();
-            },
-            loop: function() {
-                this.timeout = window.setTimeout(this.runLoop, this.interval);
-                return this;
-            }
+        var match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(str);
+        if (!match || !(match[2] || match[3])) {
+            return { error: ERROR_MESSAGES.NOT_A_NUMBER };
+        }
+
+        var decimals = (match[3] || "").replace(/0+$/, "");
+        if (decimals.length > MAX_DECIMALS) {
+            return { error: ERROR_MESSAGES.TOO_PRECISE };
+        }
+
+        var scale = Math.pow(10, decimals.length);
+        var units = parseInt(match[2] || "0", 10) * scale + parseInt(decimals || "0", 10);
+
+        if (match[1] === "-" && units !== 0) {
+            return { error: ERROR_MESSAGES.NEGATIVE_ANGLE };
+        }
+
+        if (units >= 90 * scale) {
+            return { error: ERROR_MESSAGES.INVALID_ANGLE };
+        }
+
+        return {
+            value: units / scale
+          , units: units
+          , scale: scale
         };
+    }
 
-        return variableInterval.start();
+    /**
+     * analyze
+     * Computes the exact periodicity of the path for a parsed angle.
+     *
+     * @name analyze
+     * @function
+     * @param {Object} angle The object returned by `parseAngle`.
+     * @return {Object} An object containing:
+     *
+     *  - `step` (Number): the central angle of one chord, in `1 / scale` degrees.
+     *  - `full` (Number): 360 degrees, in `1 / scale` degrees.
+     *  - `scale` (Number): the angle unit scale.
+     *  - `segments` (Number): the number of chords until the ray gets back to P.
+     *  - `reflections` (Number): the number of reflections (`segments - 1`).
+     *  - `turns` (Number): how many times the path goes around the centre before closing.
+     */
+    function analyze(angle) {
+        var full = 360 * angle.scale;
+        var step = 180 * angle.scale - 2 * angle.units;
+        var divisor = gcd(step, full);
+        var segments = full / divisor;
+
+        return {
+            step: step
+          , full: full
+          , scale: angle.scale
+          , segments: segments
+          , reflections: segments - 1
+          , turns: step / divisor
+        };
+    }
+
+    /**
+     * polar
+     * Converts an offset (from P, in `1 / scale` degrees) into a point on the mirror.
+     *
+     * @name polar
+     * @function
+     * @param {Object} path The object returned by `analyze`.
+     * @param {Number} offset The offset from P.
+     * @param {Number} direction `1` for the ray going up, `-1` for the ray going down.
+     * @param {Number} R The radius of the mirror.
+     * @return {Object} The `{ x, y }` point.
+     */
+    function polar(path, offset, direction, R) {
+        var deg = 180 - direction * offset / path.scale;
+        var rad = deg * Math.PI / 180;
+        return {
+            x: R * Math.cos(rad)
+          , y: R * Math.sin(rad)
+        };
+    }
+
+    /**
+     * points
+     * Returns the points of the path (starting and, if it fits in `max`
+     * segments, ending in P).
+     *
+     * @name points
+     * @function
+     * @param {Object} path The object returned by `analyze`.
+     * @param {Number} direction `1` for the ray going up, `-1` for the ray going down.
+     * @param {Number} R The radius of the mirror.
+     * @param {Number} max The maximum number of segments (default: `MAX_SEGMENTS`).
+     * @return {Array} The list of `{ x, y }` points (`min(segments, max) + 1` items).
+     */
+    function points(path, direction, R, max) {
+        var count = Math.min(path.segments, max || MAX_SEGMENTS);
+        var stepMod = path.step % path.full;
+        var offset = 0;
+        var list = [];
+
+        for (var i = 0; i <= count; ++i) {
+            list.push(polar(path, offset, direction, R));
+            offset = (offset + stepMod) % path.full;
+        }
+
+        return list;
+    }
+
+    var CircularMirror = {
+        MAX_DECIMALS: MAX_DECIMALS
+      , MAX_SEGMENTS: MAX_SEGMENTS
+      , ERROR_MESSAGES: ERROR_MESSAGES
+      , gcd: gcd
+      , parseAngle: parseAngle
+      , analyze: analyze
+      , points: points
+    };
+
+    if (typeof module !== "undefined" && module.exports) {
+        module.exports = CircularMirror;
+    }
+
+    if (typeof document === "undefined") {
+        return;
+    }
+
+    root.CircularMirror = CircularMirror;
+
+    // ------------------------------------------------------------------
+    // User interface
+    // ------------------------------------------------------------------
+    var SIZE = 600
+      , R = 200
+      , AXIS = 250
+      , LINE_COLOR = "#2980b9"
+      , AXIS_COLOR = "#7f8c8d"
+      , MIRROR_COLOR = "#34495e"
+      , WALL_COLOR = "#c0392b"
+      , P_COLOR = "#003300"
+      , INCOMING_LENGTH = 60
+      ;
+
+    var canvas, context, angleInput, message
+      , animation = null
+      , lastAngle = null
+      ;
+
+    /**
+     * setup
+     * Sizes the canvas for the device pixel ratio and maps the mirror
+     * coordinates (origin in the centre, y axis pointing up) onto it.
+     *
+     * @name setup
+     * @function
+     * @return {undefined}
+     */
+    function setup() {
+        var ratio = root.devicePixelRatio || 1;
+        canvas.width = SIZE * ratio;
+        canvas.height = SIZE * ratio;
+        context = canvas.getContext("2d");
+        context.setTransform(ratio, 0, 0, -ratio, SIZE / 2 * ratio, SIZE / 2 * ratio);
+        context.lineCap = "round";
+        context.lineJoin = "round";
     }
 
     /**
@@ -88,14 +255,19 @@ $(document).ready(function () {
      * @param {Number} r The radius value.
      * @param {Number} w The line width.
      * @param {String} color The color.
+     * @param {Boolean} fill Whether to fill the circle.
      * @return {undefined}
      */
-    function circle(x, y, r, w, color) {
+    function circle(x, y, r, w, color, fill) {
         context.beginPath();
         context.arc(x, y, r, 0, 2 * Math.PI, false);
         context.lineWidth = w;
         context.strokeStyle = color;
         context.stroke();
+        if (fill) {
+            context.fillStyle = color;
+            context.fill();
+        }
     }
 
     /**
@@ -122,541 +294,285 @@ $(document).ready(function () {
     }
 
     /**
-     * canvasArrow
+     * arrow
      * Draws an arrow on the canvas.
      *
-     * @name canvasArrow
+     * @name arrow
      * @function
-     * @param {Object} context The canvas context.
-     * @param {Number} fromx The source `x` value.
-     * @param {Number} fromy The source `y` value.
-     * @param {Number} tox The target `x` value.
-     * @param {Number} toy The target `y` value.
+     * @param {Number} x1 The source `x` value.
+     * @param {Number} y1 The source `y` value.
+     * @param {Number} x2 The target `x` value.
+     * @param {Number} y2 The target `y` value.
      * @return {undefined}
      */
-    function canvasArrow(context, fromx, fromy, tox, toy){
-        context.beginPath();
-        var headlen = 5;
-        var angle = Math.atan2(toy - fromy, tox - fromx);
+    function arrow(x1, y1, x2, y2) {
+        var head = 8
+          , angle = Math.atan2(y2 - y1, x2 - x1)
+          ;
 
-        line(fromx, fromy, tox, toy, 2, "#7f8c8d");
-        line(tox, toy, tox - headlen * Math.cos(angle - Math.PI / 6), toy - headlen * Math.sin(angle - Math.PI / 6), 2, "#7f8c8d");
-        line(tox, toy, tox - headlen * Math.cos(angle + Math.PI / 6), toy - headlen * Math.sin(angle + Math.PI / 6), 2, "#7f8c8d");
+        line(x1, y1, x2, y2, 2, AXIS_COLOR);
+        line(x2, y2, x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6), 2, AXIS_COLOR);
+        line(x2, y2, x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6), 2, AXIS_COLOR);
     }
 
     /**
-     * init
-     * This function is called to reinit the canvas.
+     * stopAnimation
+     * Finishes instantly the drawing in progress, if any.
      *
-     * @name init
+     * @name stopAnimation
      * @function
      * @return {undefined}
      */
-    function init() {
-
-        if (variableInterval) {
-            variableInterval.stop();
+    function stopAnimation() {
+        if (animation) {
+            root.cancelAnimationFrame(animation.frame);
+            animation.finish();
+            animation = null;
         }
-
-        canvas = document.getElementById('myCanvas');
-        context = canvas.getContext('2d');
-
-        context.save();
-        context.scale(1,-1);
-        context.translate(300, -300);
-
-        cWidth = canvas.width;
-        cHeight = canvas.height;
-        r = 200;
-        marginLeft = -200;
-
-        xP = marginLeft;
-        yP = 0;
-
-        xO = 0;
-        yO = 0;
-
-        // The arrows: Ox, Oy
-        canvasArrow(context, -250, 0, 250, 0);
-        canvasArrow(context, 0, -250, 0, 250);
-
-        // The main circle
-        circle(xO, yO, r, 2, '#34495e');
-
-        // Centre of main circle
-        circle(xO, yO, 2, 2, '#34495e');
-
-        // The line from the left side
-        line(-200, 200, -200, -200, 2, "#c0392b");
     }
 
+    /**
+     * clear
+     * Clears the canvas and draws the axes, the mirror and the entry point.
+     *
+     * @name clear
+     * @function
+     * @return {undefined}
+     */
+    function clear() {
+        if (animation) {
+            root.cancelAnimationFrame(animation.frame);
+            animation = null;
+        }
+
+        lastAngle = null;
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.restore();
+
+        // The arrows: Ox, Oy
+        arrow(-AXIS, 0, AXIS, 0);
+        arrow(0, -AXIS, 0, AXIS);
+
+        // The mirror and its centre
+        circle(0, 0, R, 2, MIRROR_COLOR);
+        circle(0, 0, 2, 2, MIRROR_COLOR, true);
+
+        // The tangent line in P
+        line(-R, R, -R, -R, 2, WALL_COLOR);
+
+        drawP();
+    }
+
+    /**
+     * drawP
+     * Draws the entry point P(-R, 0).
+     *
+     * @name drawP
+     * @function
+     * @return {undefined}
+     */
+    function drawP() {
+        circle(-R, 0, 2, 3, P_COLOR, true);
+    }
+
+    /**
+     * showMessage
+     * Shows a message below the buttons.
+     *
+     * @name showMessage
+     * @function
+     * @param {String} text The message.
+     * @param {Boolean} isError Whether the message is an error.
+     * @return {undefined}
+     */
+    function showMessage(text, isError) {
+        message.textContent = text;
+        message.className = "message" + (isError ? " error" : "");
+    }
+
+    /**
+     * format
+     * Formats an integer with narrow non-breaking spaces between thousands.
+     *
+     * @name format
+     * @function
+     * @param {Number} n The number.
+     * @return {String} The formatted number.
+     */
+    function format(n) {
+        return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+    }
+
+    /**
+     * describe
+     * Describes the computed path.
+     *
+     * @name describe
+     * @function
+     * @param {Object} angle The parsed angle.
+     * @param {Object} path The analyzed path.
+     * @return {String} The description.
+     */
+    function describe(angle, path) {
+        var text = "θ = " + angle.value + "°: each chord spans " + (path.step / path.scale) + "°. "
+          + "The ray gets back to P after " + format(path.reflections) + " reflection" + (path.reflections === 1 ? "" : "s")
+          + " (" + format(path.segments) + " chords, " + format(path.turns) + " turn" + (path.turns === 1 ? "" : "s") + " around O).";
+
+        if (path.segments > MAX_SEGMENTS) {
+            text += " Only the first " + format(MAX_SEGMENTS) + " chords are drawn.";
+        }
+
+        return text;
+    }
 
     /**
      * draw
-     * Starts drawing the things.
+     * Validates the angle and draws the two symmetric rays (θ and -θ).
      *
      * @name draw
      * @function
      * @return {undefined}
      */
     function draw() {
+        stopAnimation();
 
-        if (variableInterval) {
-            variableInterval.stop();
-        }
-
-        var angle = parseFloat($("#angleValue").val())
-          , err = badAngle(angle)
-          , A = null
-          ;
-
-        if (err) {
-            return showError(err);
-        }
-
-        if (angle < 0.5 && angle > 0) {
-
-            A = getA(-10, -angle);
-
-            line(A.x, A.y, -200, 0, 2, lineColor);
-            line(A.x, -A.y, -200, 0, 2, lineColor);
-            circle(A.x, A.y, 3, 3, lineColor);
-
-            for (var i = 0; i < 200; i++) {
-                circle(xO, yO, i, 1, lineColor);
-            }
+        var angle = parseAngle(angleInput.value);
+        if (angle.error) {
+            showMessage(angle.error, true);
+            angleInput.focus();
             return;
         }
 
-        // Another hack.
-        if (angle > 84.7) {
-            angle = 84.7
+        var path = analyze(angle)
+          , rays = [1, -1].map(function (direction) {
+                return points(path, direction, R);
+            })
+          , theta = angle.value * Math.PI / 180
+          , total = rays[0].length - 1
+          , duration = Math.min(2500, Math.max(400, total * 80))
+          , drawn = 0
+          , startTime = null
+          ;
+
+        lastAngle = angle.value;
+        showMessage(describe(angle, path), false);
+
+        // The incoming rays, ending in P
+        [1, -1].forEach(function (direction) {
+            line(
+                -R - INCOMING_LENGTH * Math.cos(theta)
+              , -direction * INCOMING_LENGTH * Math.sin(theta)
+              , -R, 0, 2, LINE_COLOR
+            );
+        });
+
+        function drawUntil(target) {
+            if (target <= drawn) {
+                return;
+            }
+
+            context.lineWidth = total > 5000 ? 0.5 : total > 1000 ? 1 : 2;
+            context.strokeStyle = LINE_COLOR;
+            rays.forEach(function (ray) {
+                context.beginPath();
+                context.moveTo(ray[drawn].x, ray[drawn].y);
+                for (var i = drawn + 1; i <= target; ++i) {
+                    context.lineTo(ray[i].x, ray[i].y);
+                }
+                context.stroke();
+            });
+
+            drawn = target;
+            drawP();
         }
 
-        // Draw the lines
-        start(getA(-10, -angle), function () {
-            start(getA(-10, angle));
-        });
+        function frame(time) {
+            if (startTime === null) {
+                startTime = time;
+            }
+
+            var progress = Math.min(1, (time - startTime) / duration);
+            drawUntil(Math.ceil(progress * total));
+
+            if (progress < 1) {
+                animation.frame = root.requestAnimationFrame(frame);
+            } else {
+                animation = null;
+            }
+        }
+
+        animation = {
+            finish: function () { drawUntil(total); }
+          , frame: root.requestAnimationFrame(frame)
+        };
+    }
+
+    /**
+     * download
+     * Downloads the current drawing as a PNG image.
+     *
+     * @name download
+     * @function
+     * @return {undefined}
+     */
+    function download() {
+        stopAnimation();
+
+        var name = "circular-mirror" + (lastAngle === null ? "" : "-" + lastAngle + "deg") + ".png";
+
+        canvas.toBlob(function (blob) {
+            var url = URL.createObjectURL(blob)
+              , link = document.createElement("a")
+              ;
+
+            link.href = url;
+            link.download = name;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        }, "image/png");
     }
 
     /**
      * handlers
-     * This function appends the DOM handlers.
+     * Appends the DOM handlers.
      *
      * @name handlers
      * @function
      * @return {undefined}
      */
     function handlers() {
-
-        $("#angleValue").focus();
-
-        // Keyboard shortcuts
-        $(document).on("keydown", function(e) {
-
-            // SHIFT ==> Draw
-            if (e.keyCode === 16) {
-                $("#drawButton").click();
-            }
-
-            // CTRL ==> Clear
-            if (e.keyCode === 17) {
-                $("#resetButton").click();
-            }
+        document.getElementById("drawButton").addEventListener("click", draw);
+        document.getElementById("downloadButton").addEventListener("click", download);
+        document.getElementById("resetButton").addEventListener("click", function () {
+            clear();
+            showMessage("", false);
+            angleInput.focus();
         });
 
-        // Draw
-        $("#angleValue").on("keydown", function(evt) {
-            if(evt.keyCode === 13) {
-                $("#drawButton").click();
+        // Enter ==> Draw, Escape ==> Clear
+        angleInput.addEventListener("keydown", function (e) {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                draw();
+            } else if (e.key === "Escape") {
+                document.getElementById("resetButton").click();
             }
         });
-
-        // Reset button
-        $("#resetButton").on("click", function() {
-            $("#myCanvas").remove();
-            $("article .container").append("<canvas id='myCanvas' width='600' height='600'></canvas>");
-            init();
-        });
-
-        // Download button
-        $(".btn-download").on("click", function() {
-            var imageLink = canvas.toDataURL();
-            window.open(imageLink);
-        });
-
-        // Draw button
-        $("#drawButton").on("click", draw);
     }
 
-    /**
-     * getLimit
-     * This is a **hack**. This roundes the angle in a format that is supported by the application.
-     *
-     * @name getLimit
-     * @function
-     * @param {Number} angle The angle that should be rounded.
-     * @return {Number} A rounded angle that is supported by the application.
-     */
-    function getLimit(angle) {
+    document.addEventListener("DOMContentLoaded", function () {
+        canvas = document.getElementById("myCanvas");
+        angleInput = document.getElementById("angleValue");
+        message = document.getElementById("message");
 
-        angle = Math.abs(angle);
-
-        var data = [
-            {
-                "angles": [0, 6, 10, 18, 30, 36, 40, 45, 50, 60, 70, 54],
-                "value": 20
-            },
-            {
-                "angles": [2, 55, 58, 62, 63, 65],
-                "value": 100
-            },
-            {
-                "angles": [3, 42, 15],
-                "value": 16
-            },
-            {
-                "angles": [20, 22, 23, 29, 47, 51, 52, 57, 45.8],
-                "value": 130
-            },
-            {
-                "angles": [11, 48],
-                "value": 80
-            },
-            {
-                "angles": [7],
-                "value": 151
-            },
-            {
-                "angles": [5, 9],
-                "value": 410
-            },
-            {
-                "angles": [35, 49],
-                "value": 76
-            }
-        ]
-
-        for (var i in data) {
-            if (data[i].angles.indexOf(angle) !== -1) {
-                return data[i].value;
-            }
-        }
-
-        return 1000;
-    }
-
-    /**
-     * badAngle
-     * Checks if the angle is supported.
-     *
-     * @name badAngle
-     * @function
-     * @param {Number} angle The angle that should be checked.
-     * @return {null|String} An error (string) or `null`.
-     */
-    function badAngle(angle) {
-
-        angle = Math.abs(angle);
-
-        var angles = [1, 3, 75, 80, 81];
-
-        for (var i = 0.5; i < 2; i += 0.01) {
-            angles.push(round(i, 2));
-        }
-
-        for (var i = 2.01; i < 5.99; i += 0.01) {
-            angles.push(round(i, 2));
-        }
-
-        if (angles.indexOf(angle) !== -1) {
-            return ERROR_MESSAGES.NOT_SUPPORTED;
-        }
-
-        if (angle < 0) {
-            return ERROR_MESSAGES.NEGATIVE_ANGLE;
-        }
-
-        if (angle >= 90) {
-            return ERROR_MESSAGES.INVALID_ANGLE;
-        }
-
-        return null;
-    }
-
-    /**
-     * showError
-     * Shows an error message.
-     *
-     * @name showError
-     * @function
-     * @param {String} message The error message.
-     * @return {undefined}
-     */
-    function showError(message) {
-        alert(message);
-    }
-
-    /**
-     * start
-     * Draws the lines on the canvas.
-     *
-     * @name start
-     * @function
-     * @param {Point} point The current point.
-     * @param {Function} callback The callback function.
-     * @return {undefined}
-     */
-    function start(point, callback) {
-
-        callback = callback || function () {};
-
-        // Clear the interval
-        if (variableInterval) {
-            variableInterval.stop();
-        }
-
-        // First point
-        var xA = parseFloat(point.x)
-          , yA = parseFloat(point.y)
-          , m = (yA / (200 + xA))
-          , firstP = firstPoint(m, xA, yA)
-          ;
-
-        // Draw line
-        line(xA, yA, firstP.x, firstP.y, 2, lineColor);
-
-        // Update variables
-        var A = {
-                x: xP
-              , y: yP
-            }
-          , B = firstP
-          , C = {}
-          , R = 200
-          , t = 0
-          , withTemp = 1000
-          , temp = {
-                x: A.x.toFixed(7)
-              , y: A.y.toFixed(7)
-            }
-          , pointP = JSON.stringify(temp)
-          , L = Math.sqrt(Math.pow((A.x - B.x), 2) + Math.pow((A.y - B.y), 2))
-          ;
-
-        variableInterval = setVariableInterval(function() {
-            interval = this.interval;
-
-            // Get the next point
-            C = M(A, B, R, L);
-
-            // Convert to string the next point
-            temp = {
-                x: C.x
-              , y: C.y
-            };
-
-            var strC = JSON.stringify(temp);
-
-            // If limit was setted verify if t is not higher than limit
-            if (withTemp) {
-                if (t > withTemp) {
-                    callback();
-                    variableInterval.stop();
-                    return;
-                }
-            }
-
-            // If the result doesn't contain code key, draw the line
-            var drawValue = check(B, C, R);
-
-            if (!drawValue.code) {
-                line(B.x, B.y, C.x, C.y, 2, lineColor);
-            }
-            else {
-                if (drawValue.code == 1) {
-                    variableInterval.stop();
-                    callback(drawValue.message);
-                    return;
-                }
-            }
-
-            // If point C is same with point P, SUCCESS! Stop it!
-            if (strC == pointP) {
-                variableInterval.stop();
-                callback();
-                return;
-            }
-
-            // Change the points
-            A.x = B.x;
-            A.y = B.y;
-            B.x = C.x;
-            B.y = C.y;
-
-            t++;
-        }, delay);
-
-
-        // Point P
-        circle(xP, yP, 2, 3, '#003300');
-    }
-
-    /**
-     * THE MOST IMPORTANT FUNCTION.
-     * It always returns the next point.
-     *                             ------------
-     * (xM(n - 1), yM(n - 1)) ---> |?    ?   ?|
-     * (xM(n), yM(n))         ---> |     M    | ---> (xM(n + 1), yM(n + 1))
-     * Radius                 ---> |?    ?   ?|
-     * Length of segments     ---> ------------
-     *
-     * @param {Object} A: first point
-     * @param {Object} B: second point
-     * @param {Object} R: radius of big circle
-     * @param {Object} L: length of segments
-     */
-    function M(A, B, R, L) {
-
-        var xA = A.x, yA = A.y;
-        var xB = B.x, yB = B.y;
-
-        var Ls = Math.pow(L, 2);
-        var Rs = Math.pow(R, 2);
-        var k = 2 * Rs - Ls;
-
-        var a = 4 * Math.pow(R, 2);
-        var b = - 4 * k * yB;
-        var c = Math.pow(k, 2) - Math.pow(R, 2) * 4 * Math.pow(xB, 2);
-
-        var delta = Math.pow(b, 2) - 4 * a * c;
-
-        var x = 0, y = 0;
-        var FIXED = 20;
-
-        if (xB != 0) {
-            y = ((-b + Math.sqrt(delta)) / (2 * a)).toFixed(FIXED);
-            x = ((k - 2 * y * yB) / (2 * xB)).toFixed(FIXED);
-
-            // TODO: Is this the best method?
-            var yR = Math.round(y * 100)/100;
-            var xR = Math.round(x * 100)/100;
-            var xAR = Math.round(xA * 100)/100;
-            var yAR = Math.round(yA * 100)/100;
-
-            if (yR == yAR && xR == xAR) {
-                y = ((-b - Math.sqrt(delta)) / (2 * a)).toFixed(FIXED);
-                x = ((k - 2 * y * yB) / (2 * xB)).toFixed(FIXED);
-            }
-        }
-        else {
-            // TODO: There can be other cases.
-            if (round(xB, 0) == 0 && round(yB, 0) == 200) {
-                x = 200;
-                y = 0;
-            }
-            else {
-                x = -200;
-                y = 0;
-            }
-            // y = (k / (2 * yB)).toFixed(`1FIXED);
-            // x = (Math.sqrt(Math.pow(R, 2) - Math.pow(k, 2) / (4 * R))).toFixed(FIXED);
-        }
-
-        // Return always float values
-        x = parseFloat(x);
-        y = parseFloat(y);
-
-        return {
-            "x": x,
-            "y": y
-        };
-    }
-
-    /**
-     * The function that returns ONLY the first point.
-     * @param {Object} m
-     * @param {Object} x1
-     * @param {Object} y1
-     */
-    function firstPoint(m, x1, y1) {
-        var pT = 40000;
-
-        var a = pT + 400 * x1 + x1 * x1 + y1 * y1;
-        var b = 400 * y1 * y1;
-        var c = pT * (y1 * y1 - pT - 400 * x1 - x1 * x1);
-
-        var xM = (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a);
-
-        if (xM == x1) {
-            xM = (-b - Math.sqrt(b * b - 4 * a * c)) / (2 * a);
-        }
-
-        var yM = m * (200 + xM);
-
-        return {
-            "x":xM,
-            "y":yM
-        };
-    }
-
-    /*
-        Function that returns a point giving the angle
-                            |------|
-        xA          ---->   |      |===> (xA, yA)
-        angle (deg) ---->   |      |
-                            |------|
-    */
-    function getA(xA, angle) {
-        // 1 PI ........... 180 deg
-        // x PI ........... angle deg
-
-        var angleRad = (Math.PI * angle) / 180;
-        var tg = Math.tan(angleRad);
-        var yA = xA * tg;
-
-        return {
-            x: xA - 200
-          , y: yA
-        };
-    }
-
-    /*
-        Verify if the numbers are correct.
-        If not, return an false value.
-    */
-    function check(B, C, R) {
-
-        var sum1 = Math.pow(B.x, 2) + Math.pow(B.y, 2);
-        var sum2 = Math.pow(C.x, 2) + Math.pow(C.y, 2);
-
-        var n1 = isNaN(sum1);
-        var n2 = isNaN(sum2);
-
-        if (n1 || n2) {
-            return {
-                "message": "There is a NaN.",
-                "code": 1,
-            };
-        }
-
-        // Again, not the best method.
-        R = Math.pow(R, 2) + 3;
-
-        if (!(sum1 <= R && sum2 <= R)) {
-            return {
-                "message": "Something is wrong. Sum1 or sum2 is higher than R^2.",
-                "code": 2,
-            };
-        }
-
-        // Default, return true
-        return {
-            "message": "That's correct. Let's draw the line!",
-        };
-    }
-
-    init();
-    $("html").hide().fadeIn(1000);
-    handlers();
-});
+        setup();
+        clear();
+        handlers();
+        angleInput.focus();
+    });
+})(typeof window !== "undefined" ? window : this);

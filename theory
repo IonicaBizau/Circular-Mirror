@@ -1,103 +1,63 @@
 
 /*
-    
                                ^ y
                                │
-                 B(xB, yB)     │
-                      ,,ggddY""│""Ybbgg,,
-                 ,ag****       │       `""bg,
-              ,gdP"*     **********        "Ybg, C(xC, yC)
-            ,dP"  *            │   ***********"*b,
-          ,dP"  *              │               "Yb,
-         ,8"   *               │                 "8,
-        ,8'  *                 │                  `8,
-       ,8'  *                  │                   `8,
-       d'  *                   │                    `b
-       8 *                     │                     8
-       8*                      │«------- R ---------»8     
-  ─────*───────────────────────┼──────────────────────────────> x
-      *8 A (xA, yA)            │ O (0, 0)            8
-     * 8                       │                     8
-    *  Y,                      │                    ,P
-   *   `8,                     │                   ,8'
-        `8,                    │                  ,8'
-         `8a                   │                 a8'
-          `Yba                 │               adP'
-            "Yba               │             adY"
-              `"Yba,           │         ,adP"'
-                 `"Y8ba,       │     ,ad8P"'
-                      ``""YYbaa│adPP""''
-                               │
-                               │
+                     ,,ggddY"""│"""Ybbgg,,
+                 ,agd""'  B    │           `""bg,
+              ,gdP"      *  *  │                "Ybg,
+            ,dP"       *      *│*                  "Yb,
+          ,dP"       *         │  *                  "Yb,
+         ,8"       *           │     *                 "8,
+        ,8'      *  θ          │        *               `8,
+       d'      *  )            │           *             `b
+       8     *                 │              *           8
+  ─────P───────────────────────O──────────────────C───────────> x
+       8 (-R, 0)               │ (0, 0)                   8
+       ...
 
     ==========================================================
                     THE THEORY OF THIS CIRCLE
     ==========================================================
-    One circle:
-     - Radius: R
-     - Center O(0, 0)
+    The mirror is a circle with radius R and centre O(0, 0).
+    The ray enters through P(-R, 0) making the angle θ with Ox
+    (0 <= θ < 90°). The program draws both rays, θ and -θ.
 
-    3 points: A, B, C:
-     - two known: A, B
-     - one that we have to find it
+    1. Every chord PB of a circle makes the same angle with the
+       radii OP and OB (triangle OPB is isosceles). So when the
+       ray reflects in B, it leaves with the same angle θ to the
+       normal OB, and the next chord BC is congruent to PB.
 
-    We know that they are point from the circle, so:
+    2. The central angle of one chord is:
 
-    xA^2 + yA^2 = xB^2 + yB^2 = xC^2 + yC^2 = R^2
+           Δ = ∠POB = 180° - 2θ
 
-    The length of AB is equal with BC and is L
+       and its length is L = 2R·cos θ.
 
-    Let's say that xC is x, and yC is y. We have the following system of equations:
+    3. Therefore the n-th point on the mirror has the polar angle
 
-    /
-    | x ^ 2 + y ^ 2 = R ^ 2 (1)
-    | xB ^ 2 + yB ^ 2 = R ^ 2 (2)
-    | (x - xB) ^ 2 + (y - yB) ^ 2 = L ^ 2 (3)
-    \
+           φn = 180° - n·Δ      (the ray going up)
+           φn = 180° + n·Δ      (the ray going down)
 
-    (1) the equation of circle with radius R and center in O(0, 0) for x, y
-    (2) Same thing for xB, yB
-    (3) Equation of circle with radius L and center in xB.
+       i.e. (xn, yn) = (R·cos φn, R·sin φn).
 
-    ==========================================================
-                               SOLUTION
-    ==========================================================
-    Finally we have:
-        
-        k = 2R^2 - L^2
-        a = 4R^2
-        b = -4kyB
-        c = k^2 - R^2 * 4 * xB^2
-        
-        ------------------------
+    4. The ray gets back to P when n·Δ is a multiple of 360°.
+       Write θ = u / s exactly (s = 10^decimals). Then, in
+       integers, Δ·s = 180s - 2u and 360° = 360s, so the path
+       closes after
 
-        delta = b ^ 2 - 4ac
+           N = 360s / gcd(180s - 2u, 360s)   chords
 
-        ------------------------
-        ++++++++++++++++++++++++
-        +    IF xB is not 0    +
-        ++++++++++++++++++++++++
-                     _______
-             - b  ± √ delta
-        y = ─────────────────────
-                   2a
+       i.e. N - 1 reflections, after winding (Δ·s) / gcd(...)
+       times around O.
 
-                 k - 2yyB
-        x = ─────────────────────
-                   2xB
+       Examples: θ = 0  -> diameter (N = 2)
+                 θ = 30 -> triangle (N = 3)
+                 θ = 45 -> square   (N = 4)
+                 θ = 60 -> hexagon  (N = 6)
+                 θ = 18 -> pentagram (N = 5, 2 turns)
 
-        ------------------------
-        ++++++++++++++++++++++++
-        +       IF xB is 0     +
-        ++++++++++++++++++++++++
-
-                k
-        y = ────────
-               2yB
-                 ____________
-                /        k 
-        x = \  / R^2 - ─────
-             \/          4R
+    The angles are accumulated as integers modulo 360s, so no
+    rounding error builds up, however many reflections there are.
 
     ==========================================================
                           AND THAT'S IT!

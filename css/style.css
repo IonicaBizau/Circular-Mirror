@@ -1,15 +1,36 @@
 @import url("caiuss.min.css");
 @import url("octicons/octicons.css");
 
+@keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+html { animation: fade-in 1s ease-out; }
+
 .modal p { color: black; }
 body { background-image: url("./bg.png"); }
 
 #myCanvas {
+    display: block;
+    margin: 0 auto;
+    width: 600px;
+    max-width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
     background: white;
     border: 1px solid rgba(0, 0, 0, 0.17);
     box-shadow: 0 0 2px rgba(0, 0, 0, 0.19);
     border-radius: 4px;
 }
+
+.message {
+    min-height: 3em;
+    margin: 10px auto 0;
+    max-width: 600px;
+}
+
+.message.error { color: #c0392b; }
 
 header, footer {
     background-image: url("./bg2.png");
